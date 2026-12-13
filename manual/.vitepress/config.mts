@@ -9,8 +9,9 @@ export default defineConfig({
   themeConfig: {
     nav: [
       { text: '开始使用', link: '/guide/login' },
+      { text: '角色与权限', link: '/guide/roles' },
       { text: '员工功能', link: '/guide/my-schedule' },
-      { text: '管理员功能', link: '/admin/users' },
+      { text: '管理员功能', link: '/admin/projects' },
       { text: '常见问题', link: '/faq' },
     ],
     sidebar: [
@@ -19,6 +20,7 @@ export default defineConfig({
         items: [
           { text: '登录与首次使用', link: '/guide/login' },
           { text: '首页', link: '/guide/dashboard' },
+          { text: '角色与权限', link: '/guide/roles' },
         ],
       },
       {
@@ -31,12 +33,21 @@ export default defineConfig({
         ],
       },
       {
-        text: '管理员功能',
+        text: '系统管理员功能',
+        items: [
+          { text: '项目管理', link: '/admin/projects' },
+        ],
+      },
+      {
+        text: '项目管理员 / 系统管理员功能',
         items: [
           { text: '人员管理', link: '/admin/users' },
           { text: '角色管理', link: '/admin/roles' },
           { text: '值班类型管理', link: '/admin/shift-types' },
           { text: '排班规则与时间窗', link: '/admin/schedule-rules' },
+          { text: '初始化模板', link: '/admin/schedule-templates' },
+          { text: '系统设置', link: '/admin/settings' },
+          { text: '排班统计', link: '/admin/schedule-statistics' },
         ],
       },
       {

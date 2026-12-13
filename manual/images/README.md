@@ -27,3 +27,14 @@
 | admin-roles.png / admin-roles-form.png | 角色管理列表 / 编辑弹窗 |
 | admin-shift-types.png / admin-shift-types-form.png | 值班类型列表 / 编辑弹窗 |
 | admin-rules.png | 排班规则与时间窗 |
+| admin-projects.png / admin-projects-form.png | 项目管理列表 / 新建编辑弹窗 |
+| admin-schedule-templates.png | 初始化模板列表 |
+| admin-schedule-templates-fixed-form.png | 固定模板编辑弹窗 |
+| admin-schedule-templates-random-form.png | 随机模板编辑弹窗 |
+| admin-all-schedule-init.png | 总排班页初始化按钮 / 模板选择 |
+| admin-settings.png / admin-settings-form.png | 系统设置页面 / 月份选择 |
+| admin-schedule-statistics.png | 排班统计表格 |
+| admin-schedule-statistics-range.png | 设置统计范围弹窗 |
+| project-selector.png | 顶部项目切换器（系统管理员） |
+| my-schedule-user-list.png | 我的排班页面的人员列表（管理员视图） |
+| swap-admin.png | 换班管理视图（项目/系统管理员） |
