@@ -10,7 +10,8 @@ import {
 } from '@nestjs/common';
 import { RolesService } from './roles.service.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
-import { AdminGuard } from '../auth/guards/admin.guard.js';
+import { ProjectAdminGuard } from '../auth/guards/project-admin.guard.js';
+import { CurrentProject } from '../auth/decorators/current-project.decorator.js';
 import { CreateRoleDto } from './dto/create-role.dto.js';
 import { UpdateRoleDto } from './dto/update-role.dto.js';
 
@@ -20,30 +21,43 @@ export class RolesController {
   constructor(private rolesService: RolesService) {}
 
   @Get()
-  findAll() {
-    return this.rolesService.findAll();
+  findAll(@CurrentProject() projectId: bigint | undefined) {
+    return this.rolesService.findAll(projectId);
   }
 
   @Post()
-  @UseGuards(AdminGuard)
-  create(@Body() dto: CreateRoleDto) {
-    return this.rolesService.create(dto);
+  @UseGuards(ProjectAdminGuard)
+  create(
+    @CurrentProject() projectId: bigint | undefined,
+    @Body() dto: CreateRoleDto,
+  ) {
+    return this.rolesService.create(dto, projectId);
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.rolesService.findOne(BigInt(id));
+  findOne(
+    @CurrentProject() projectId: bigint | undefined,
+    @Param('id') id: string,
+  ) {
+    return this.rolesService.findOne(BigInt(id), projectId);
   }
 
   @Put(':id')
-  @UseGuards(AdminGuard)
-  update(@Param('id') id: string, @Body() dto: UpdateRoleDto) {
-    return this.rolesService.update(BigInt(id), dto);
+  @UseGuards(ProjectAdminGuard)
+  update(
+    @CurrentProject() projectId: bigint | undefined,
+    @Param('id') id: string,
+    @Body() dto: UpdateRoleDto,
+  ) {
+    return this.rolesService.update(BigInt(id), dto, projectId);
   }
 
   @Delete(':id')
-  @UseGuards(AdminGuard)
-  remove(@Param('id') id: string) {
-    return this.rolesService.remove(BigInt(id));
+  @UseGuards(ProjectAdminGuard)
+  remove(
+    @CurrentProject() projectId: bigint | undefined,
+    @Param('id') id: string,
+  ) {
+    return this.rolesService.remove(BigInt(id), projectId);
   }
 }

@@ -49,40 +49,46 @@ const router = createRouter({
           component: () => import('@/views/profile/Profile.vue'),
         },
         {
+          path: 'admin/projects',
+          name: 'AdminProjects',
+          component: () => import('@/views/admin/Projects.vue'),
+          meta: { requiresAdmin: true },
+        },
+        {
           path: 'admin/users',
           name: 'AdminUsers',
           component: () => import('@/views/admin/Users.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresProjectAdmin: true },
         },
         {
           path: 'admin/roles',
           name: 'AdminRoles',
           component: () => import('@/views/admin/Roles.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresProjectAdmin: true },
         },
         {
           path: 'admin/shift-types',
           name: 'AdminShiftTypes',
           component: () => import('@/views/admin/ShiftTypes.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresProjectAdmin: true },
         },
         {
           path: 'admin/schedule-rules',
           name: 'AdminScheduleRules',
           component: () => import('@/views/admin/ScheduleRules.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresProjectAdmin: true },
         },
         {
           path: 'admin/settings',
           name: 'AdminSettings',
           component: () => import('@/views/admin/Settings.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresProjectAdmin: true },
         },
         {
           path: 'admin/schedule-templates',
           name: 'AdminScheduleTemplates',
           component: () => import('@/views/admin/ScheduleTemplates.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresProjectAdmin: true },
         },
         {
           path: 'admin/schedule-statistics',
@@ -119,6 +125,10 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.requiresAdmin && !userStore.isAdmin) {
+    return { path: '/' }
+  }
+
+  if (to.meta.requiresProjectAdmin && !userStore.canManage) {
     return { path: '/' }
   }
 

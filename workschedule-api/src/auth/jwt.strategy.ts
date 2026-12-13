@@ -3,6 +3,15 @@ import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 
+export interface JwtUserPayload {
+  sub: bigint;
+  username: string;
+  isAdmin: boolean;
+  isProjectAdmin: boolean;
+  projectId: bigint | null;
+  roleId: bigint;
+}
+
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(config: ConfigService) {
@@ -13,7 +22,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: { sub: bigint; username: string; isAdmin: boolean; roleId: bigint }) {
+  async validate(payload: JwtUserPayload) {
     return payload;
   }
 }

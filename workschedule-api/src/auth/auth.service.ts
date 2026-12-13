@@ -39,6 +39,8 @@ export class AuthService {
       sub: user.id,
       username: user.username,
       isAdmin: user.isAdmin,
+      isProjectAdmin: user.isProjectAdmin,
+      projectId: user.projectId,
       roleId: user.roleId,
     };
 
@@ -54,8 +56,11 @@ export class AuthService {
       username: user.username,
       realName: user.realName,
       isAdmin: user.isAdmin,
-      // 仅管理员首次登录强制修改密码；普通用户不强制
-      firstLogin: user.isAdmin ? user.firstLogin : false,
+      isProjectAdmin: user.isProjectAdmin,
+      projectId: user.projectId,
+      project: user.project,
+      // 管理员或项目管理员首次登录强制修改密码；普通用户不强制
+      firstLogin: user.isAdmin || user.isProjectAdmin ? user.firstLogin : false,
       role: user.role,
     };
   }

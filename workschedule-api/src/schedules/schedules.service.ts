@@ -17,9 +17,16 @@ export class SchedulesService {
     private scheduleTemplates: ScheduleTemplatesService,
   ) {}
 
+  private applyProjectFilter(builder: any, projectId?: bigint | null) {
+    if (projectId !== undefined) {
+      return builder.eq('project_id', Number(projectId));
+    }
+    return builder;
+  }
+
   // 检查排班时间窗：返回 { editable, reason }
-  private async checkWindow(monthKey: string) {
-    const window = await this.scheduleWindows.findByMonth(monthKey);
+  private async checkWindow(monthKey: string, projectId?: bigint | null) {
+    const window = await this.scheduleWindows.findByMonth(monthKey, projectId);
     // 未配置时间窗的月份默认不可排班
     if (!window) return { editable: false, reason: '该月份未开放排班' };
     const now = new Date();
@@ -39,6 +46,7 @@ export class SchedulesService {
   private mapSchedule(row: any, shiftType?: any) {
     return {
       id: Number(row.id),
+      projectId: row.project_id,
       userId: Number(row.user_id),
       shiftTypeId: row.shift_type_id ? Number(row.shift_type_id) : null,
       workDate: row.work_date,
@@ -59,35 +67,41 @@ export class SchedulesService {
     };
   }
 
-  private async loadShiftTypes(ids: any[]) {
+  private async loadShiftTypes(ids: any[], projectId?: bigint | null) {
     const uniqueIds = [...new Set(ids.filter(Boolean).map((id) => Number(id)))];
     if (uniqueIds.length === 0) return new Map();
 
-    const { data, error } = await this.cloudbase
+    let builder: any = this.cloudbase
       .from('shift_types')
       .select('id,name,code,color,time_range,attendance_type')
       .in('id', uniqueIds);
+    builder = this.applyProjectFilter(builder, projectId);
+
+    const { data, error } = await builder;
     if (error) throw error;
 
     return new Map((data as any[]).map((st) => [Number(st.id), st]));
   }
 
-  async getMySchedules(userId: bigint, year: number, month: number) {
+  async getMySchedules(userId: bigint, year: number, month: number, projectId?: bigint | null) {
     const monthKey = this.formatMonthKey(year, month);
     const uid = Number(userId);
 
-    const { data: rows, error } = await this.cloudbase
+    let builder: any = this.cloudbase
       .from('schedules')
       .select(
-        'id,user_id,shift_type_id,work_date,month_key,status,source,created_at,updated_at',
+        'id,project_id,user_id,shift_type_id,work_date,month_key,status,source,created_at,updated_at',
       )
       .eq('user_id', uid)
-      .eq('month_key', monthKey)
-      .order('work_date', { ascending: true });
+      .eq('month_key', monthKey);
+    builder = this.applyProjectFilter(builder, projectId);
+
+    const { data: rows, error } = await builder.order('work_date', { ascending: true });
     if (error) throw error;
 
     const shiftTypeMap = await this.loadShiftTypes(
       (rows as any[]).map((r) => r.shift_type_id),
+      projectId,
     );
 
     const schedules = (rows as any[]).map((r) =>
@@ -97,8 +111,8 @@ export class SchedulesService {
     const locked = schedules.some((s: any) => s.status === 2);
     const status = locked ? 2 : (schedules[0]?.status ?? 0);
 
-    const windowCheck = await this.checkWindow(monthKey);
-    const window = await this.scheduleWindows.findByMonth(monthKey);
+    const windowCheck = await this.checkWindow(monthKey, projectId);
+    const window = await this.scheduleWindows.findByMonth(monthKey, projectId);
 
     return {
       monthKey,
@@ -112,23 +126,26 @@ export class SchedulesService {
     };
   }
 
-  async saveMySchedules(userId: bigint, dto: SaveScheduleDto) {
+  async saveMySchedules(userId: bigint, dto: SaveScheduleDto, projectId?: bigint | null) {
     const { year, month, items } = dto;
     const monthKey = this.formatMonthKey(year, month);
     const uid = Number(userId);
 
-    const { count, error: lockedError } = await this.cloudbase
+    let lockedBuilder: any = this.cloudbase
       .from('schedules')
       .select('*', { count: 'exact', head: true })
       .eq('user_id', uid)
       .eq('month_key', monthKey)
       .eq('status', 2);
+    lockedBuilder = this.applyProjectFilter(lockedBuilder, projectId);
+
+    const { count, error: lockedError } = await lockedBuilder;
     if (lockedError) throw lockedError;
     if ((count ?? 0) > 0) {
       throw new ForbiddenException('该月份排班已锁定，不可修改');
     }
 
-    const windowCheck = await this.checkWindow(monthKey);
+    const windowCheck = await this.checkWindow(monthKey, projectId);
     if (!windowCheck.editable) {
       throw new ForbiddenException(windowCheck.reason);
     }
@@ -136,17 +153,17 @@ export class SchedulesService {
     const { data: userRows, error: userError } = await this.cloudbase
       .from('users')
       .select('role_id')
-      .eq('id', uid)
-      .limit(1);
+      .eq('id', uid);
     if (userError) throw userError;
     const roleId = (userRows?.[0] as any)?.role_id;
 
     const allowedShiftTypeIds = new Set<string>();
     if (roleId) {
-      const { data: rstRows, error: rstError } = await this.cloudbase
+      let rstBuilder: any = this.cloudbase
         .from('role_shift_type')
         .select('shift_type_id')
         .eq('role_id', Number(roleId));
+      const { data: rstRows, error: rstError } = await rstBuilder;
       if (rstError) throw rstError;
       (rstRows as any[])?.forEach((r) =>
         allowedShiftTypeIds.add(String(Number(r.shift_type_id))),
@@ -165,64 +182,70 @@ export class SchedulesService {
       }
     }
 
-    await this.validateScheduleRules(uid, monthKey, items);
-    await this.applyScheduleItems(uid, monthKey, items);
+    await this.validateScheduleRules(uid, monthKey, items, projectId);
+    await this.applyScheduleItems(uid, monthKey, items, projectId, 0);
 
-    return this.getMySchedules(userId, year, month);
+    return this.getMySchedules(userId, year, month, projectId);
   }
 
   // 管理员调整指定人员的排班：不受时间窗和锁定状态限制，
   // 但仍受排班规则（每人每月上限/每天上限/每天下限）约束，保证数据一致。
-  async adminSaveUserSchedules(targetUserId: bigint, dto: SaveScheduleDto) {
+  async adminSaveUserSchedules(targetUserId: bigint, dto: SaveScheduleDto, projectId?: bigint | null) {
     const { year, month, items } = dto;
     const monthKey = this.formatMonthKey(year, month);
     const uid = Number(targetUserId);
 
-    const { data: userRows, error: userError } = await this.cloudbase
+    let userBuilder: any = this.cloudbase
       .from('users')
-      .select('id,is_admin')
-      .eq('id', uid)
-      .limit(1);
+      .select('id,is_admin,project_id')
+      .eq('id', uid);
+    userBuilder = this.applyProjectFilter(userBuilder, projectId);
+
+    const { data: userRows, error: userError } = await userBuilder.limit(1);
     if (userError) throw userError;
     const target = (userRows?.[0] as any) ?? null;
     if (!target) throw new BadRequestException('人员不存在');
     if (target.is_admin) throw new BadRequestException('不能调整管理员的排班');
 
-    await this.validateScheduleRules(uid, monthKey, items);
-    await this.applyScheduleItems(uid, monthKey, items, 2);
+    await this.validateScheduleRules(uid, monthKey, items, projectId);
+    await this.applyScheduleItems(uid, monthKey, items, projectId, 2);
 
-    return this.getMySchedules(BigInt(uid), year, month);
+    return this.getMySchedules(BigInt(uid), year, month, projectId);
   }
 
   // 管理员初始化某月排班：支持按统一值班类型初始化，或按有效模板初始化。
   // 该操作会先清空目标人员当月已有排班，再批量插入新记录，因此会覆盖原有数据。
-  async initializeSchedules(dto: InitializeScheduleDto) {
+  async initializeSchedules(dto: InitializeScheduleDto, projectId?: bigint | null) {
     const { year, month, shiftTypeId, templateId } = dto;
     const monthKey = this.formatMonthKey(year, month);
 
     if (templateId !== undefined) {
-      return this.initializeByTemplate(year, month, BigInt(templateId));
+      return this.initializeByTemplate(year, month, BigInt(templateId), projectId);
     }
 
     const shiftTypeIdNum = Number(shiftTypeId);
 
-    const { data: shiftTypeRows, error: shiftTypeError } = await this.cloudbase
+    let shiftTypeBuilder: any = this.cloudbase
       .from('shift_types')
       .select('id')
       .eq('id', shiftTypeIdNum)
-      .eq('status', 1)
-      .limit(1);
+      .eq('status', 1);
+    shiftTypeBuilder = this.applyProjectFilter(shiftTypeBuilder, projectId);
+
+    const { data: shiftTypeRows, error: shiftTypeError } = await shiftTypeBuilder.limit(1);
     if (shiftTypeError) throw shiftTypeError;
     if (!shiftTypeRows || shiftTypeRows.length === 0) {
       throw new BadRequestException('值班类型不存在或已停用');
     }
 
-    const { data: userRows, error: userError } = await this.cloudbase
+    let userBuilder: any = this.cloudbase
       .from('users')
       .select('id')
       .eq('status', 1)
-      .eq('is_admin', false)
-      .order('id', { ascending: true });
+      .eq('is_admin', false);
+    userBuilder = this.applyProjectFilter(userBuilder, projectId);
+
+    const { data: userRows, error: userError } = await userBuilder.order('id', { ascending: true });
     if (userError) throw userError;
 
     const users = (userRows as any[]) ?? [];
@@ -241,11 +264,13 @@ export class SchedulesService {
     }
 
     // 先清空目标人员当月的所有排班
-    const { error: deleteError } = await this.cloudbase
+    let deleteBuilder: any = this.cloudbase
       .from('schedules')
       .delete()
       .in('user_id', userIds)
       .eq('month_key', monthKey);
+    deleteBuilder = this.applyProjectFilter(deleteBuilder, projectId);
+    const { error: deleteError } = await deleteBuilder;
     if (deleteError) throw deleteError;
 
     // 生成所有非管理员人员当月的排班记录
@@ -253,6 +278,7 @@ export class SchedulesService {
     for (const uid of userIds) {
       for (const workDate of dates) {
         records.push({
+          project_id: projectId ?? null,
           user_id: uid,
           shift_type_id: shiftTypeIdNum,
           work_date: workDate,
@@ -283,19 +309,20 @@ export class SchedulesService {
     year: number,
     month: number,
     templateId: bigint,
+    projectId?: bigint | null,
   ) {
     const monthKey = this.formatMonthKey(year, month);
 
-    const template = await this.scheduleTemplates.findOne(templateId);
+    const template = await this.scheduleTemplates.findOne(templateId, projectId);
     if (template.status !== 1) {
       throw new BadRequestException('模板未生效');
     }
 
     if (template.templateType === 2) {
-      return this.applyRandomTemplate(year, month, monthKey, template);
+      return this.applyRandomTemplate(year, month, monthKey, template, projectId);
     }
 
-    return this.applyFixedTemplate(year, month, monthKey, templateId);
+    return this.applyFixedTemplate(year, month, monthKey, templateId, projectId);
   }
 
   private async applyFixedTemplate(
@@ -303,6 +330,7 @@ export class SchedulesService {
     month: number,
     monthKey: string,
     templateId: bigint,
+    projectId?: bigint | null,
   ) {
     const daysInMonth = new Date(year, month, 0).getDate();
     const items: { userId: number; workDate: string; shiftTypeId: number | null }[] = [];
@@ -326,21 +354,24 @@ export class SchedulesService {
     }
 
     // 按月上限规则自动裁剪：超出规则数量时，从日期较大的开始不初始化
-    await this.capTemplateItemsByMonthlyRules(monthKey, items);
+    await this.capTemplateItemsByMonthlyRules(monthKey, items, projectId);
 
     // 校验排班规则（规则约束强于模板）
-    await this.validateAllScheduleRules(monthKey, items);
+    await this.validateAllScheduleRules(monthKey, items, projectId);
 
     // 清空模板涉及人员当月的所有排班
-    const { error: deleteError } = await this.cloudbase
+    let deleteBuilder: any = this.cloudbase
       .from('schedules')
       .delete()
       .in('user_id', userIds)
       .eq('month_key', monthKey);
+    deleteBuilder = this.applyProjectFilter(deleteBuilder, projectId);
+    const { error: deleteError } = await deleteBuilder;
     if (deleteError) throw deleteError;
 
     // 批量插入模板排班
     const records = items.map((item) => ({
+      project_id: projectId ?? null,
       user_id: item.userId,
       shift_type_id: item.shiftTypeId,
       work_date: item.workDate,
@@ -367,6 +398,7 @@ export class SchedulesService {
     month: number,
     monthKey: string,
     template: any,
+    projectId?: bigint | null,
   ) {
     if (!template.replaceShiftTypeId || !template.replacedShiftTypeId) {
       throw new BadRequestException('随机模板需要设置替换值班类型和被替换值班类型');
@@ -378,20 +410,24 @@ export class SchedulesService {
 
     let effectiveUserIds: number[] = [];
     if (targetUserIds.length > 0) {
-      const { data: userRows, error: userError } = await this.cloudbase
+      let userBuilder: any = this.cloudbase
         .from('users')
         .select('id')
         .eq('status', 1)
         .eq('is_admin', false)
         .in('id', targetUserIds);
+      userBuilder = this.applyProjectFilter(userBuilder, projectId);
+      const { data: userRows, error: userError } = await userBuilder;
       if (userError) throw userError;
       effectiveUserIds = ((userRows as any[]) ?? []).map((u) => Number(u.id));
     } else {
-      const { data: userRows, error: userError } = await this.cloudbase
+      let userBuilder: any = this.cloudbase
         .from('users')
         .select('id')
         .eq('status', 1)
         .eq('is_admin', false);
+      userBuilder = this.applyProjectFilter(userBuilder, projectId);
+      const { data: userRows, error: userError } = await userBuilder;
       if (userError) throw userError;
       effectiveUserIds = ((userRows as any[]) ?? []).map((u) => Number(u.id));
     }
@@ -400,11 +436,14 @@ export class SchedulesService {
       return { initializedCount: 0, message: '没有符合条件的用户' };
     }
 
-    const { data: scheduleRows, error: scheduleError } = await this.cloudbase
+    let scheduleBuilder: any = this.cloudbase
       .from('schedules')
       .select('id,user_id,work_date,shift_type_id')
       .eq('month_key', monthKey)
       .in('user_id', effectiveUserIds);
+    scheduleBuilder = this.applyProjectFilter(scheduleBuilder, projectId);
+
+    const { data: scheduleRows, error: scheduleError } = await scheduleBuilder;
     if (scheduleError) throw scheduleError;
 
     const replacedShiftTypeId = Number(template.replacedShiftTypeId);
@@ -471,14 +510,17 @@ export class SchedulesService {
   }
 
   // 管理员清空某月排班：删除所有启用且非管理员人员当月的排班记录。
-  async clearAllSchedules(year: number, month: number) {
+  async clearAllSchedules(year: number, month: number, projectId?: bigint | null) {
     const monthKey = this.formatMonthKey(year, month);
 
-    const { data: userRows, error: userError } = await this.cloudbase
+    let userBuilder: any = this.cloudbase
       .from('users')
       .select('id')
       .eq('status', 1)
       .eq('is_admin', false);
+    userBuilder = this.applyProjectFilter(userBuilder, projectId);
+
+    const { data: userRows, error: userError } = await userBuilder;
     if (userError) throw userError;
 
     const userIds = ((userRows as any[]) ?? []).map((u) => Number(u.id));
@@ -486,11 +528,14 @@ export class SchedulesService {
       return { clearedCount: 0, message: '没有需要清空的非管理员人员' };
     }
 
-    const { error } = await this.cloudbase
+    let deleteBuilder: any = this.cloudbase
       .from('schedules')
       .delete()
       .in('user_id', userIds)
       .eq('month_key', monthKey);
+    deleteBuilder = this.applyProjectFilter(deleteBuilder, projectId);
+
+    const { error } = await deleteBuilder;
     if (error) throw error;
 
     return {
@@ -505,19 +550,22 @@ export class SchedulesService {
     uid: number,
     monthKey: string,
     items: SaveScheduleDto['items'],
+    projectId?: bigint | null,
     source = 0,
   ) {
     for (const item of items) {
-      const { data: exists, error: existsError } = await this.cloudbase
+      let existsBuilder: any = this.cloudbase
         .from('schedules')
         .select('id')
         .eq('user_id', uid)
-        .eq('work_date', item.workDate)
-        .limit(1);
+        .eq('work_date', item.workDate);
+      existsBuilder = this.applyProjectFilter(existsBuilder, projectId);
+
+      const { data: exists, error: existsError } = await existsBuilder.limit(1);
       if (existsError) throw existsError;
 
       if (exists && exists.length > 0) {
-        const { error: updateError } = await this.cloudbase
+        let updateBuilder: any = this.cloudbase
           .from('schedules')
           .update({
             shift_type_id: item.shiftTypeId ? Number(item.shiftTypeId) : null,
@@ -527,9 +575,12 @@ export class SchedulesService {
             updated_at: new Date().toISOString(),
           })
           .eq('id', Number((exists[0] as any).id));
+        updateBuilder = this.applyProjectFilter(updateBuilder, projectId);
+        const { error: updateError } = await updateBuilder;
         if (updateError) throw updateError;
       } else {
         const { error: insertError } = await this.cloudbase.from('schedules').insert({
+          project_id: projectId ?? null,
           user_id: uid,
           shift_type_id: item.shiftTypeId ? Number(item.shiftTypeId) : null,
           work_date: item.workDate,
@@ -546,19 +597,25 @@ export class SchedulesService {
     uid: number,
     monthKey: string,
     items: { workDate: string; shiftTypeId?: number | null }[],
+    projectId?: bigint | null,
   ) {
-    const { data: ruleRows, error: ruleError } = await this.cloudbase
+    let ruleBuilder: any = this.cloudbase
       .from('schedule_rules')
       .select('rule_type,shift_type_id,attendance_type,max_count')
       .eq('month_key', monthKey);
+    ruleBuilder = this.applyProjectFilter(ruleBuilder, projectId);
+
+    const { data: ruleRows, error: ruleError } = await ruleBuilder;
     if (ruleError) throw ruleError;
     const rules = (ruleRows as any[]) ?? [];
     if (rules.length === 0) return;
 
     // 加载所有班次，建立 id -> 考勤类型 映射
-    const { data: shiftTypeRows, error: stError } = await this.cloudbase
+    let stBuilder: any = this.cloudbase
       .from('shift_types')
       .select('id,name,attendance_type');
+    stBuilder = this.applyProjectFilter(stBuilder, projectId);
+    const { data: shiftTypeRows, error: stError } = await stBuilder;
     if (stError) throw stError;
     const shiftTypeMap = new Map<number, { name: string; attendanceType: number }>();
     for (const st of (shiftTypeRows as any[]) ?? []) {
@@ -580,11 +637,14 @@ export class SchedulesService {
 
     // 规则1：每人每月数量上限（按班次 或 按考勤）
     if (monthlyRules.length > 0) {
-      const { data: rows, error } = await this.cloudbase
+      let scheduleBuilder: any = this.cloudbase
         .from('schedules')
         .select('work_date,shift_type_id')
         .eq('user_id', uid)
         .eq('month_key', monthKey);
+      scheduleBuilder = this.applyProjectFilter(scheduleBuilder, projectId);
+
+      const { data: rows, error } = await scheduleBuilder;
       if (error) throw error;
 
       const byDate = new Map<string, number | null>();
@@ -634,10 +694,13 @@ export class SchedulesService {
     if (dailyRules.length > 0) {
       for (const item of items) {
         const targetDate = new Date(item.workDate).toISOString().split('T')[0];
-        const { data: rows, error } = await this.cloudbase
+        let scheduleBuilder: any = this.cloudbase
           .from('schedules')
           .select('user_id,work_date,shift_type_id')
           .eq('work_date', targetDate);
+        scheduleBuilder = this.applyProjectFilter(scheduleBuilder, projectId);
+
+        const { data: rows, error } = await scheduleBuilder;
         if (error) throw error;
 
         for (const rule of dailyRules) {
@@ -677,18 +740,22 @@ export class SchedulesService {
 
     // 规则3：每天人数下限（按班次 或 按考勤）
     if (minDailyRules.length > 0) {
-      const { data: userRows, error: userError } = await this.cloudbase
+      let userBuilder: any = this.cloudbase
         .from('users')
         .select('id')
         .eq('status', 1)
         .eq('is_admin', false);
+      userBuilder = this.applyProjectFilter(userBuilder, projectId);
+      const { data: userRows, error: userError } = await userBuilder;
       if (userError) throw userError;
       const totalUsers = ((userRows as any[]) ?? []).length;
 
-      const { data: monthRows, error: monthError } = await this.cloudbase
+      let monthBuilder: any = this.cloudbase
         .from('schedules')
         .select('user_id,shift_type_id,work_date')
         .eq('month_key', monthKey);
+      monthBuilder = this.applyProjectFilter(monthBuilder, projectId);
+      const { data: monthRows, error: monthError } = await monthBuilder;
       if (monthError) throw monthError;
       const allRows = (monthRows as any[]) ?? [];
 
@@ -752,19 +819,25 @@ export class SchedulesService {
   private async capTemplateItemsByMonthlyRules(
     monthKey: string,
     items: { userId: number; workDate: string; shiftTypeId: number | null }[],
+    projectId?: bigint | null,
   ) {
-    const { data: ruleRows, error: ruleError } = await this.cloudbase
+    let ruleBuilder: any = this.cloudbase
       .from('schedule_rules')
       .select('rule_type,shift_type_id,attendance_type,max_count')
       .eq('month_key', monthKey);
+    ruleBuilder = this.applyProjectFilter(ruleBuilder, projectId);
+
+    const { data: ruleRows, error: ruleError } = await ruleBuilder;
     if (ruleError) throw ruleError;
     const rules = (ruleRows as any[]) ?? [];
     const monthlyRules = rules.filter((r) => Number(r.rule_type) === 1);
     if (monthlyRules.length === 0) return;
 
-    const { data: shiftTypeRows, error: stError } = await this.cloudbase
+    let stBuilder: any = this.cloudbase
       .from('shift_types')
       .select('id,attendance_type');
+    stBuilder = this.applyProjectFilter(stBuilder, projectId);
+    const { data: shiftTypeRows, error: stError } = await stBuilder;
     if (stError) throw stError;
     const attendanceMap = new Map<number, number>();
     for (const st of (shiftTypeRows as any[]) ?? []) {
@@ -836,18 +909,24 @@ export class SchedulesService {
   private async validateAllScheduleRules(
     monthKey: string,
     items: { userId: number; workDate: string; shiftTypeId: number | null }[],
+    projectId?: bigint | null,
   ) {
-    const { data: ruleRows, error: ruleError } = await this.cloudbase
+    let ruleBuilder: any = this.cloudbase
       .from('schedule_rules')
       .select('rule_type,shift_type_id,attendance_type,max_count')
       .eq('month_key', monthKey);
+    ruleBuilder = this.applyProjectFilter(ruleBuilder, projectId);
+
+    const { data: ruleRows, error: ruleError } = await ruleBuilder;
     if (ruleError) throw ruleError;
     const rules = (ruleRows as any[]) ?? [];
     if (rules.length === 0) return;
 
-    const { data: shiftTypeRows, error: stError } = await this.cloudbase
+    let stBuilder: any = this.cloudbase
       .from('shift_types')
       .select('id,name,attendance_type');
+    stBuilder = this.applyProjectFilter(stBuilder, projectId);
+    const { data: shiftTypeRows, error: stError } = await stBuilder;
     if (stError) throw stError;
     const shiftTypeMap = new Map<number, { name: string; attendanceType: number }>();
     for (const st of (shiftTypeRows as any[]) ?? []) {
@@ -969,11 +1048,13 @@ export class SchedulesService {
 
     // 规则3：每天人数下限（按班次 或 按考勤）
     if (minDailyRules.length > 0) {
-      const { data: userRows, error: userError } = await this.cloudbase
+      let userBuilder: any = this.cloudbase
         .from('users')
         .select('id')
         .eq('status', 1)
         .eq('is_admin', false);
+      userBuilder = this.applyProjectFilter(userBuilder, projectId);
+      const { data: userRows, error: userError } = await userBuilder;
       if (userError) throw userError;
       const totalUsers = ((userRows as any[]) ?? []).length;
 
@@ -1045,57 +1126,68 @@ export class SchedulesService {
     }
   }
 
-  private async getShiftTypeName(shiftTypeId: number) {
-    const { data, error } = await this.cloudbase
+  private async getShiftTypeName(shiftTypeId: number, projectId?: bigint | null) {
+    let builder: any = this.cloudbase
       .from('shift_types')
       .select('name')
-      .eq('id', Number(shiftTypeId))
-      .limit(1);
+      .eq('id', Number(shiftTypeId));
+    builder = this.applyProjectFilter(builder, projectId);
+
+    const { data, error } = await builder.limit(1);
     if (error) throw error;
     return (data?.[0] as any)?.name ?? String(shiftTypeId);
   }
 
-  async submitMySchedules(userId: bigint, year: number, month: number) {
+  async submitMySchedules(userId: bigint, year: number, month: number, projectId?: bigint | null) {
     const monthKey = this.formatMonthKey(year, month);
     const uid = Number(userId);
 
-    const { count, error: countError } = await this.cloudbase
+    let countBuilder: any = this.cloudbase
       .from('schedules')
       .select('*', { count: 'exact', head: true })
       .eq('user_id', uid)
       .eq('month_key', monthKey);
+    countBuilder = this.applyProjectFilter(countBuilder, projectId);
+
+    const { count, error: countError } = await countBuilder;
     if (countError) throw countError;
     if ((count ?? 0) === 0) {
       throw new BadRequestException('请先填写排班再提交');
     }
 
-    const { error } = await this.cloudbase
+    let updateBuilder: any = this.cloudbase
       .from('schedules')
       .update({ status: 1 })
       .eq('user_id', uid)
       .eq('month_key', monthKey)
       .eq('status', 0);
+    updateBuilder = this.applyProjectFilter(updateBuilder, projectId);
+
+    const { error } = await updateBuilder;
     if (error) throw error;
 
-    return this.getMySchedules(userId, year, month);
+    return this.getMySchedules(userId, year, month, projectId);
   }
 
   async getAllSchedules(
     year: number,
     month: number,
+    projectId?: bigint | null,
     query?: { roleId?: bigint; shiftTypeId?: bigint },
   ) {
     const monthKey = this.formatMonthKey(year, month);
 
-    const window = await this.scheduleWindows.findByMonth(monthKey);
+    const window = await this.scheduleWindows.findByMonth(monthKey, projectId);
     const now = new Date();
     const isEnded = !!window?.endAt && now > new Date(window.endAt);
 
     let userBuilder: any = this.cloudbase
       .from('users')
       .select('id,real_name,username,role_id,status,is_admin')
-      .eq('is_admin', false)
-      .order('id', { ascending: true });
+      .eq('is_admin', false);
+    userBuilder = this.applyProjectFilter(userBuilder, projectId);
+    userBuilder = userBuilder.order('id', { ascending: true });
+
     if (!isEnded) {
       userBuilder = userBuilder.eq('status', 1);
     }
@@ -1122,10 +1214,11 @@ export class SchedulesService {
       let builder: any = this.cloudbase
         .from('schedules')
         .select(
-          'id,user_id,shift_type_id,work_date,month_key,status,source,created_at,updated_at',
+          'id,project_id,user_id,shift_type_id,work_date,month_key,status,source,created_at,updated_at',
         )
         .eq('month_key', monthKey)
         .in('user_id', userIds);
+      builder = this.applyProjectFilter(builder, projectId);
 
       if (query?.shiftTypeId) {
         builder = builder.eq('shift_type_id', Number(query.shiftTypeId));
@@ -1142,7 +1235,7 @@ export class SchedulesService {
       .map((r) => r.shift_type_id)
       .filter(Boolean);
 
-    const shiftTypeMap = await this.loadShiftTypes(allShiftTypeIds);
+    const shiftTypeMap = await this.loadShiftTypes(allShiftTypeIds, projectId);
 
     const grouped: Record<string, any[]> = {};
     for (const r of scheduleRows) {
@@ -1171,58 +1264,75 @@ export class SchedulesService {
     return { monthKey, users: allUsers, grouped };
   }
 
-  async lockMonth(userId: bigint, year: number, month: number) {
+  async lockMonth(userId: bigint, year: number, month: number, projectId?: bigint | null) {
     const monthKey = this.formatMonthKey(year, month);
-    const { error } = await this.cloudbase
+
+    let updateBuilder: any = this.cloudbase
       .from('schedules')
       .update({ status: 2 })
       .eq('user_id', Number(userId))
       .eq('month_key', monthKey);
+    updateBuilder = this.applyProjectFilter(updateBuilder, projectId);
+
+    const { error } = await updateBuilder;
     if (error) throw error;
     return { message: '排班已锁定' };
   }
 
-  async unlockMonth(userId: bigint, year: number, month: number) {
+  async unlockMonth(userId: bigint, year: number, month: number, projectId?: bigint | null) {
     const monthKey = this.formatMonthKey(year, month);
-    const { error } = await this.cloudbase
+
+    let updateBuilder: any = this.cloudbase
       .from('schedules')
       .update({ status: 0 })
       .eq('user_id', Number(userId))
       .eq('month_key', monthKey);
+    updateBuilder = this.applyProjectFilter(updateBuilder, projectId);
+
+    const { error } = await updateBuilder;
     if (error) throw error;
     return { message: '排班已解锁' };
   }
 
-  async rejectMonth(userId: bigint, year: number, month: number) {
+  async rejectMonth(userId: bigint, year: number, month: number, projectId?: bigint | null) {
     const monthKey = this.formatMonthKey(year, month);
-    const { error } = await this.cloudbase
+
+    let updateBuilder: any = this.cloudbase
       .from('schedules')
       .update({ status: 0 })
       .eq('user_id', Number(userId))
       .eq('month_key', monthKey);
+    updateBuilder = this.applyProjectFilter(updateBuilder, projectId);
+
+    const { error } = await updateBuilder;
     if (error) throw error;
     return { message: '排班已驳回' };
   }
 
-  async clearUserSchedules(userId: bigint, year: number, month: number) {
+  async clearUserSchedules(userId: bigint, year: number, month: number, projectId?: bigint | null) {
     const monthKey = this.formatMonthKey(year, month);
     const uid = Number(userId);
 
-    const { data: userRows, error: userError } = await this.cloudbase
+    let userBuilder: any = this.cloudbase
       .from('users')
-      .select('id,is_admin')
-      .eq('id', uid)
-      .limit(1);
+      .select('id,is_admin,project_id')
+      .eq('id', uid);
+    userBuilder = this.applyProjectFilter(userBuilder, projectId);
+
+    const { data: userRows, error: userError } = await userBuilder.limit(1);
     if (userError) throw userError;
     const target = (userRows?.[0] as any) ?? null;
     if (!target) throw new BadRequestException('人员不存在');
     if (target.is_admin) throw new BadRequestException('不能清除管理员的排班');
 
-    const { error } = await this.cloudbase
+    let deleteBuilder: any = this.cloudbase
       .from('schedules')
       .delete()
       .eq('user_id', uid)
       .eq('month_key', monthKey);
+    deleteBuilder = this.applyProjectFilter(deleteBuilder, projectId);
+
+    const { error } = await deleteBuilder;
     if (error) throw error;
 
     return { message: '排班已清除' };

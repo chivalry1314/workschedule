@@ -6,6 +6,7 @@ import { AuthService } from './auth.service.js';
 import { AuthController } from './auth.controller.js';
 import { JwtStrategy } from './jwt.strategy.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
+import { ProjectAdminGuard } from './guards/project-admin.guard.js';
 import { UsersModule } from '../users/users.module.js';
 import { CloudBaseModule } from '../cloudbase/cloudbase.module.js';
 
@@ -25,8 +26,8 @@ import { CloudBaseModule } from '../cloudbase/cloudbase.module.js';
     forwardRef(() => UsersModule),
     CloudBaseModule,
   ],
-  providers: [AuthService, JwtStrategy, JwtAuthGuard],
+  providers: [AuthService, JwtStrategy, JwtAuthGuard, ProjectAdminGuard],
   controllers: [AuthController],
-  exports: [AuthService, JwtModule, PassportModule, JwtAuthGuard],
+  exports: [AuthService, JwtModule, PassportModule, JwtAuthGuard, ProjectAdminGuard],
 })
 export class AuthModule {}

@@ -40,6 +40,14 @@ export class CreateUserDto {
   @IsOptional()
   isAdmin?: boolean;
 
+  @IsBoolean()
+  @IsOptional()
+  isProjectAdmin?: boolean;
+
+  @IsInt()
+  @IsOptional()
+  projectId?: number | null;
+
   @IsInt()
   @IsOptional()
   status?: number;

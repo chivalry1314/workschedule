@@ -19,7 +19,7 @@
     <template v-else>
       <div class="schedule-header">
         <van-button
-          v-if="isAdmin"
+          v-if="canManage"
           size="small"
           icon="arrow-left"
           @click="backToUserList"
@@ -174,17 +174,17 @@ const allShiftTypes = ref<any[]>([])
 const showCheckPopup = ref(false)
 const checkResult = ref<CheckResultItem[]>([])
 
-const isAdmin = computed(() => userStore.isAdmin)
+const canManage = computed(() => userStore.canManage)
 const viewUserId = computed(() => {
   const id = route.query.userId
   return id ? Number(id) : 0
 })
 const currentUserId = computed(() => userStore.userInfo?.id || 0)
 const isViewingOthers = computed(
-  () => isAdmin.value && viewUserId.value > 0 && viewUserId.value !== currentUserId.value,
+  () => canManage.value && viewUserId.value > 0 && viewUserId.value !== currentUserId.value,
 )
-const showUserList = computed(() => isAdmin.value && !route.query.userId)
-const nonAdminUsers = computed(() => users.value.filter((u) => !u.isAdmin && u.status === 1))
+const showUserList = computed(() => canManage.value && !route.query.userId)
+const nonAdminUsers = computed(() => users.value.filter((u) => !u.canManage && u.status === 1))
 const pageTitle = computed(() => {
   if (isViewingOthers.value) {
     const user = nonAdminUsers.value.find((u) => u.id === viewUserId.value)
@@ -263,7 +263,7 @@ const loadData = async () => {
 }
 
 const loadUsers = async () => {
-  if (!isAdmin.value) return
+  if (!canManage.value) return
   const res = await getUsers()
   users.value = res.list || []
 }

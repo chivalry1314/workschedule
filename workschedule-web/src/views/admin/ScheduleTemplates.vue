@@ -1,8 +1,14 @@
 <template>
   <div class="schedule-templates">
-    <div class="toolbar">
-      <van-button type="primary" icon="plus" size="small" @click="create">新建模板</van-button>
+    <div v-if="!canEdit" class="tip-card">
+      <div class="tip-title">初始化模板</div>
+      <p class="tip-text">系统管理员请先选择具体项目，再进行项目级设置。</p>
     </div>
+
+    <template v-else>
+      <div class="toolbar">
+        <van-button type="primary" icon="plus" size="small" @click="create">新建模板</van-button>
+      </div>
 
     <van-list>
       <van-cell-group inset>
@@ -182,6 +188,7 @@
         </van-button>
       </div>
     </van-popup>
+    </template>
   </div>
 </template>
 
@@ -197,7 +204,10 @@ import {
 } from '@/api/scheduleTemplate'
 import { getUsers } from '@/api/user'
 import { getShiftTypes } from '@/api/shiftType'
+import { useUserStore } from '@/stores/user'
 import { withLoading } from '@/utils/loading'
+
+const userStore = useUserStore()
 
 const templates = ref<any[]>([])
 const users = ref<any[]>([])
@@ -237,6 +247,9 @@ const form = reactive({
   targetUserIds: [] as number[],
   items: new Map<number, Record<string, number | null>>(),
 })
+
+// 项目管理员固定有项目；系统管理员必须选择具体项目才能操作
+const canEdit = computed(() => !userStore.isAdmin || userStore.selectedProjectId !== null)
 
 const pickerUser = computed(() => {
   return users.value.find((u: any) => Number(u.id) === pickerUserId.value)
@@ -443,6 +456,7 @@ const remove = async () => {
 }
 
 onMounted(() => {
+  if (!canEdit.value) return
   loadTemplates()
   loadUsers()
   loadShiftTypes()
@@ -452,6 +466,27 @@ onMounted(() => {
 <style scoped>
 .schedule-templates {
   padding: 12px;
+}
+
+.tip-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 16px;
+  text-align: center;
+  color: #969799;
+}
+
+.tip-title {
+  font-size: 16px;
+  font-weight: bold;
+  margin-bottom: 8px;
+  color: #323233;
+}
+
+.tip-text {
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0;
 }
 
 .toolbar {

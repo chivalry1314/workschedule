@@ -3,11 +3,20 @@ import { ref, computed } from 'vue'
 import { login as loginApi, getMe, changePassword as changePasswordApi } from '@/api/auth'
 import router from '@/router'
 
+export interface ProjectInfo {
+  id: number
+  name: string
+  code?: string
+}
+
 export interface UserInfo {
   id: number
   username: string
   realName: string
   isAdmin: boolean
+  isProjectAdmin: boolean
+  projectId: number | null
+  project?: ProjectInfo | null
   firstLogin: boolean
   role: {
     id: number
@@ -22,6 +31,12 @@ export const useUserStore = defineStore('user', () => {
 
   const isLoggedIn = computed(() => !!token.value)
   const isAdmin = computed(() => userInfo.value?.isAdmin || false)
+  const isProjectAdmin = computed(() => userInfo.value?.isProjectAdmin || false)
+  const canManage = computed(() => isAdmin.value || isProjectAdmin.value)
+  const currentProject = computed(() => userInfo.value?.project || null)
+  const selectedProjectId = ref<number | null>(
+    Number(localStorage.getItem('selectedProjectId') || '0') || null,
+  )
 
   const setToken = (value: string) => {
     token.value = value
@@ -30,6 +45,21 @@ export const useUserStore = defineStore('user', () => {
 
   const setUserInfo = (info: UserInfo) => {
     userInfo.value = info
+    // 非系统管理员固定只能看自己所在项目
+    if (!info.isAdmin && info.projectId) {
+      selectedProjectId.value = info.projectId
+      localStorage.setItem('selectedProjectId', String(info.projectId))
+    }
+  }
+
+  const setSelectedProjectId = (id: number | null) => {
+    if (!isAdmin.value) return
+    selectedProjectId.value = id
+    if (id === null) {
+      localStorage.removeItem('selectedProjectId')
+    } else {
+      localStorage.setItem('selectedProjectId', String(id))
+    }
   }
 
   const login = async (form: { username: string; password: string }) => {
@@ -70,10 +100,15 @@ export const useUserStore = defineStore('user', () => {
     userInfo,
     isLoggedIn,
     isAdmin,
+    isProjectAdmin,
+    canManage,
+    currentProject,
+    selectedProjectId,
     login,
     logout,
     changePassword,
     setUserInfo,
+    setSelectedProjectId,
     fetchMe,
     clearSession,
   }

@@ -15,6 +15,7 @@ export class ScheduleRulesService {
   private mapRule(row: any) {
     return {
       id: Number(row.id),
+      projectId: row.project_id,
       monthKey: row.month_key,
       ruleType: Number(row.rule_type),
       shiftTypeId: row.shift_type_id ? Number(row.shift_type_id) : null,
@@ -27,23 +28,36 @@ export class ScheduleRulesService {
     };
   }
 
-  async findAll(monthKey?: string) {
+  private applyProjectFilter(builder: any, projectId?: bigint | null) {
+    if (projectId !== undefined) {
+      return builder.eq('project_id', Number(projectId));
+    }
+    return builder;
+  }
+
+  async findAll(monthKey?: string, projectId?: bigint | null) {
     let builder: any = this.cloudbase
       .from('schedule_rules')
-      .select('id,month_key,rule_type,shift_type_id,attendance_type,max_count,created_at,updated_at');
+      .select('id,project_id,month_key,rule_type,shift_type_id,attendance_type,max_count,created_at,updated_at');
+
+    builder = this.applyProjectFilter(builder, projectId);
+
     if (monthKey) {
       builder = builder.eq('month_key', monthKey);
     }
+
     const { data, error } = await builder;
     if (error) throw error;
     return ((data as any[]) ?? []).map((r) => this.mapRule(r));
   }
 
-  async replaceAll(monthKey: string, rules: ScheduleRuleInput[]) {
-    const { error: deleteError } = await this.cloudbase
+  async replaceAll(monthKey: string, rules: ScheduleRuleInput[], projectId?: bigint | null) {
+    let deleteBuilder: any = this.cloudbase
       .from('schedule_rules')
       .delete()
       .eq('month_key', monthKey);
+    deleteBuilder = this.applyProjectFilter(deleteBuilder, projectId);
+    const { error: deleteError } = await deleteBuilder;
     if (deleteError) throw deleteError;
 
     const valid = (rules ?? []).filter((r) => {
@@ -57,6 +71,7 @@ export class ScheduleRulesService {
 
     for (const rule of valid) {
       const insert: any = {
+        project_id: projectId ?? null,
         month_key: monthKey,
         rule_type: Number(rule.ruleType),
         max_count: Number(rule.maxCount),
@@ -70,6 +85,6 @@ export class ScheduleRulesService {
       if (error) throw error;
     }
 
-    return this.findAll(monthKey);
+    return this.findAll(monthKey, projectId);
   }
 }

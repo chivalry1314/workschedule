@@ -8,6 +8,9 @@ const axiosInstance: AxiosInstance = axios.create({
   // 部署到 GitHub Pages 时通过 VITE_API_BASE_URL 指向公网后端地址
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api/v1',
   timeout: 30000,
+  headers: {
+    'Content-Type': 'application/json; charset=utf-8',
+  },
 })
 
 function extractMessage(value: any): string {
@@ -32,6 +35,11 @@ axiosInstance.interceptors.request.use(
     const token = localStorage.getItem('token')
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
+    }
+    // 系统管理员选择项目后，请求携带项目 ID；项目管理员由后端从 JWT 中读取
+    const selectedProjectId = localStorage.getItem('selectedProjectId')
+    if (selectedProjectId) {
+      config.headers['X-Project-Id'] = selectedProjectId
     }
     return config
   },

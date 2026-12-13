@@ -30,6 +30,7 @@ export class ScheduleTemplatesService {
   private mapTemplate(row: any) {
     return {
       id: Number(row.id),
+      projectId: row.project_id,
       name: row.name,
       status: Number(row.status),
       templateType: Number(row.template_type ?? 1),
@@ -38,6 +39,13 @@ export class ScheduleTemplatesService {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
+  }
+
+  private applyProjectFilter(builder: any, projectId?: bigint | null) {
+    if (projectId !== undefined) {
+      return builder.eq('project_id', Number(projectId));
+    }
+    return builder;
   }
 
   private flattenItems(
@@ -76,11 +84,12 @@ export class ScheduleTemplatesService {
     return map;
   }
 
-  async create(dto: CreateScheduleTemplateDto) {
+  async create(dto: CreateScheduleTemplateDto, projectId?: bigint | null) {
     const now = new Date().toISOString();
     const { data: templateRows, error: templateError } = await this.cloudbase
       .from('schedule_templates')
       .insert({
+        project_id: projectId ?? null,
         name: dto.name,
         status: 1,
         template_type: dto.templateType ?? 1,
@@ -89,7 +98,7 @@ export class ScheduleTemplatesService {
         created_at: now,
         updated_at: now,
       })
-      .select('id,name,status,template_type,replace_shift_type_id,replaced_shift_type_id,created_at,updated_at');
+      .select('id,project_id,name,status,template_type,replace_shift_type_id,replaced_shift_type_id,created_at,updated_at');
     if (templateError) throw templateError;
     const template = this.mapTemplate((templateRows as any[])[0]);
 
@@ -124,14 +133,16 @@ export class ScheduleTemplatesService {
       if (targetError) throw targetError;
     }
 
-    return this.findOne(BigInt(template.id));
+    return this.findOne(BigInt(template.id), projectId);
   }
 
-  async findAll(query: { keyword?: string; status?: number }) {
+  async findAll(query: { keyword?: string; status?: number }, projectId?: bigint | null) {
     let builder: any = this.cloudbase
       .from('schedule_templates')
-      .select('id,name,status,template_type,replace_shift_type_id,replaced_shift_type_id,created_at,updated_at')
+      .select('id,project_id,name,status,template_type,replace_shift_type_id,replaced_shift_type_id,created_at,updated_at')
       .order('created_at', { ascending: false });
+
+    builder = this.applyProjectFilter(builder, projectId);
 
     if (query.keyword) {
       builder = builder.ilike('name', `%${query.keyword}%`);
@@ -145,27 +156,34 @@ export class ScheduleTemplatesService {
     return ((data as any[]) ?? []).map((r) => this.mapTemplate(r));
   }
 
-  async findActiveTemplates() {
-    const { data, error } = await this.cloudbase
+  async findActiveTemplates(projectId?: bigint | null) {
+    let builder: any = this.cloudbase
       .from('schedule_templates')
-      .select('id,name,status,template_type,replace_shift_type_id,replaced_shift_type_id,created_at,updated_at')
+      .select('id,project_id,name,status,template_type,replace_shift_type_id,replaced_shift_type_id,created_at,updated_at')
       .eq('status', 1)
       .order('created_at', { ascending: false });
+
+    builder = this.applyProjectFilter(builder, projectId);
+
+    const { data, error } = await builder;
     if (error) throw error;
-    return ((data as any[]) ?? []).map((r) => this.mapTemplate(r));
+    return ((data as any[]).map((r) => this.mapTemplate(r)));
   }
 
-  async findOne(id: bigint) {
+  async findOne(id: bigint, projectId?: bigint | null) {
     const { data: templateRows, error: templateError } = await this.cloudbase
       .from('schedule_templates')
-      .select('id,name,status,template_type,replace_shift_type_id,replaced_shift_type_id,created_at,updated_at')
-      .eq('id', Number(id))
-      .limit(1);
+      .select('id,project_id,name,status,template_type,replace_shift_type_id,replaced_shift_type_id,created_at,updated_at')
+      .eq('id', Number(id));
     if (templateError) throw templateError;
     if (!templateRows || templateRows.length === 0) {
       throw new NotFoundException('模板不存在');
     }
-    const template = this.mapTemplate((templateRows as any[])[0]);
+    const templateRow = (templateRows as any[])[0];
+    if (projectId !== undefined && Number(templateRow.project_id) !== Number(projectId)) {
+      throw new NotFoundException('模板不存在');
+    }
+    const template = this.mapTemplate(templateRow);
 
     const { data: itemRows, error: itemError } = await this.cloudbase
       .from('schedule_template_items')
@@ -215,8 +233,8 @@ export class ScheduleTemplatesService {
     return { ...template, items, targetUserIds };
   }
 
-  async update(id: bigint, dto: UpdateScheduleTemplateDto) {
-    await this.findOne(id);
+  async update(id: bigint, dto: UpdateScheduleTemplateDto, projectId?: bigint | null) {
+    await this.findOne(id, projectId);
 
     const update: any = { updated_at: new Date().toISOString() };
     if (dto.name !== undefined) update.name = dto.name;
@@ -282,11 +300,11 @@ export class ScheduleTemplatesService {
       }
     }
 
-    return this.findOne(id);
+    return this.findOne(id, projectId);
   }
 
-  async remove(id: bigint) {
-    await this.findOne(id);
+  async remove(id: bigint, projectId?: bigint | null) {
+    await this.findOne(id, projectId);
 
     const { error: deleteItemsError } = await this.cloudbase
       .from('schedule_template_items')

@@ -15,6 +15,7 @@ export class ShiftTypesService {
   private mapType(row: any) {
     return {
       id: row.id,
+      projectId: row.project_id,
       name: row.name,
       code: row.code,
       color: row.color,
@@ -27,17 +28,28 @@ export class ShiftTypesService {
     };
   }
 
-  async create(dto: CreateShiftTypeDto) {
-    const { count, error: countError } = await this.cloudbase
+  private applyProjectFilter(builder: any, projectId?: bigint | null) {
+    if (projectId !== undefined) {
+      return builder.eq('project_id', Number(projectId));
+    }
+    return builder;
+  }
+
+  async create(dto: CreateShiftTypeDto, projectId?: bigint | null) {
+    let countBuilder: any = this.cloudbase
       .from('shift_types')
       .select('*', { count: 'exact', head: true })
       .eq('code', dto.code);
+    countBuilder = this.applyProjectFilter(countBuilder, projectId);
+
+    const { count, error: countError } = await countBuilder;
     if (countError) throw countError;
     if ((count ?? 0) > 0) {
       throw new ConflictException('类型编码已存在');
     }
 
     const insert: any = {
+      project_id: projectId ?? null,
       name: dto.name,
       code: dto.code,
       color: dto.color ?? '#3B82F6',
@@ -51,33 +63,38 @@ export class ShiftTypesService {
       .from('shift_types')
       .insert(insert)
       .select(
-        'id,name,code,color,time_range,remark,status,attendance_type,created_at,updated_at',
+        'id,project_id,name,code,color,time_range,remark,status,attendance_type,created_at,updated_at',
       );
     if (error) throw error;
 
     return this.mapType((data as any[])[0]);
   }
 
-  async findAll() {
-    const { data, error } = await this.cloudbase
+  async findAll(projectId?: bigint | null) {
+    let builder: any = this.cloudbase
       .from('shift_types')
       .select(
-        'id,name,code,color,time_range,remark,status,attendance_type,created_at,updated_at',
+        'id,project_id,name,code,color,time_range,remark,status,attendance_type,created_at,updated_at',
       )
       .order('created_at', { ascending: false });
+    builder = this.applyProjectFilter(builder, projectId);
+
+    const { data, error } = await builder;
     if (error) throw error;
 
     return (data as any[]).map((r) => this.mapType(r));
   }
 
-  async findOne(id: bigint) {
-    const { data, error } = await this.cloudbase
+  async findOne(id: bigint, projectId?: bigint | null) {
+    let builder: any = this.cloudbase
       .from('shift_types')
       .select(
-        'id,name,code,color,time_range,remark,status,attendance_type,created_at,updated_at',
+        'id,project_id,name,code,color,time_range,remark,status,attendance_type,created_at,updated_at',
       )
-      .eq('id', id)
-      .limit(1);
+      .eq('id', id);
+    builder = this.applyProjectFilter(builder, projectId);
+
+    const { data, error } = await builder.limit(1);
     if (error) throw error;
     if (!data || data.length === 0) {
       throw new NotFoundException('值班类型不存在');
@@ -85,8 +102,8 @@ export class ShiftTypesService {
     return this.mapType((data as any[])[0]);
   }
 
-  async update(id: bigint, dto: UpdateShiftTypeDto) {
-    await this.findOne(id);
+  async update(id: bigint, dto: UpdateShiftTypeDto, projectId?: bigint | null) {
+    await this.findOne(id, projectId);
 
     const update: any = {};
     if (dto.name !== undefined) update.name = dto.name;
@@ -95,7 +112,7 @@ export class ShiftTypesService {
     if (dto.remark !== undefined) update.remark = dto.remark ?? null;
     if (dto.attendanceType !== undefined) update.attendance_type = dto.attendanceType;
 
-    if (Object.keys(update).length === 0) return this.findOne(id);
+    if (Object.keys(update).length === 0) return this.findOne(id, projectId);
 
     update.updated_at = new Date().toISOString();
 
@@ -105,11 +122,11 @@ export class ShiftTypesService {
       .eq('id', id);
     if (error) throw error;
 
-    return this.findOne(id);
+    return this.findOne(id, projectId);
   }
 
-  async remove(id: bigint) {
-    await this.findOne(id);
+  async remove(id: bigint, projectId?: bigint | null) {
+    await this.findOne(id, projectId);
 
     const { count, error: countError } = await this.cloudbase
       .from('schedules')
@@ -129,8 +146,8 @@ export class ShiftTypesService {
     return { message: '删除成功' };
   }
 
-  async toggleStatus(id: bigint) {
-    const type = await this.findOne(id);
+  async toggleStatus(id: bigint, projectId?: bigint | null) {
+    const type = await this.findOne(id, projectId);
     const newStatus = type.status === 1 ? 0 : 1;
 
     const { error } = await this.cloudbase
@@ -139,6 +156,6 @@ export class ShiftTypesService {
       .eq('id', id);
     if (error) throw error;
 
-    return this.findOne(id);
+    return this.findOne(id, projectId);
   }
 }

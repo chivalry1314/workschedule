@@ -1,7 +1,8 @@
 import { Controller, Get, Put, Body, UseGuards } from '@nestjs/common';
 import { SettingsService } from './settings.service.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
-import { AdminGuard } from '../auth/guards/admin.guard.js';
+import { ProjectAdminGuard } from '../auth/guards/project-admin.guard.js';
+import { CurrentProject } from '../auth/decorators/current-project.decorator.js';
 
 @Controller('settings')
 @UseGuards(JwtAuthGuard)
@@ -9,13 +10,16 @@ export class SettingsController {
   constructor(private settingsService: SettingsService) {}
 
   @Get()
-  findAll() {
-    return this.settingsService.findAll();
+  findAll(@CurrentProject() projectId: bigint | undefined) {
+    return this.settingsService.findAll(projectId);
   }
 
   @Put()
-  @UseGuards(AdminGuard)
-  updateBatch(@Body() items: { settingKey: string; settingValue: string; remark?: string }[]) {
-    return this.settingsService.updateBatch(items);
+  @UseGuards(ProjectAdminGuard)
+  updateBatch(
+    @CurrentProject() projectId: bigint | undefined,
+    @Body() items: { settingKey: string; settingValue: string; remark?: string }[],
+  ) {
+    return this.settingsService.updateBatch(items, projectId);
   }
 }

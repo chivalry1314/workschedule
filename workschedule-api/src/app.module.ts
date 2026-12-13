@@ -14,6 +14,7 @@ import { ScheduleRulesModule } from './schedule-rules/schedule-rules.module.js';
 import { ScheduleWindowsModule } from './schedule-windows/schedule-windows.module.js';
 import { ScheduleTemplatesModule } from './schedule-templates/schedule-templates.module.js';
 import { ScheduleStatisticsModule } from './schedule-statistics/schedule-statistics.module.js';
+import { ProjectsModule } from './projects/projects.module.js';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { ScheduleStatisticsModule } from './schedule-statistics/schedule-statist
     ScheduleWindowsModule,
     ScheduleTemplatesModule,
     ScheduleStatisticsModule,
+    ProjectsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

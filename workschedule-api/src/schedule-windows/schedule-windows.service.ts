@@ -15,6 +15,7 @@ export class ScheduleWindowsService {
     if (!row) return null;
     return {
       id: Number(row.id),
+      projectId: row.project_id,
       monthKey: row.month_key,
       startAt: row.start_at,
       endAt: row.end_at,
@@ -23,18 +24,27 @@ export class ScheduleWindowsService {
     };
   }
 
-  async findByMonth(monthKey: string) {
-    const { data, error } = await this.cloudbase
+  private applyProjectFilter(builder: any, projectId?: bigint | null) {
+    if (projectId !== undefined) {
+      return builder.eq('project_id', Number(projectId));
+    }
+    return builder;
+  }
+
+  async findByMonth(monthKey: string, projectId?: bigint | null) {
+    let builder: any = this.cloudbase
       .from('schedule_windows')
-      .select('id,month_key,start_at,end_at,created_at,updated_at')
-      .eq('month_key', monthKey)
-      .limit(1);
+      .select('id,project_id,month_key,start_at,end_at,created_at,updated_at')
+      .eq('month_key', monthKey);
+    builder = this.applyProjectFilter(builder, projectId);
+
+    const { data, error } = await builder.limit(1);
     if (error) throw error;
     return this.mapWindow((data as any[])?.[0]);
   }
 
-  async upsert(input: ScheduleWindowInput) {
-    const existing = await this.findByMonth(input.monthKey);
+  async upsert(input: ScheduleWindowInput, projectId?: bigint | null) {
+    const existing = await this.findByMonth(input.monthKey, projectId);
     const payload = {
       start_at: input.startAt ?? null,
       end_at: input.endAt ?? null,
@@ -50,6 +60,7 @@ export class ScheduleWindowsService {
     } else {
       const now = new Date().toISOString();
       const { error } = await this.cloudbase.from('schedule_windows').insert({
+        project_id: projectId ?? null,
         month_key: input.monthKey,
         start_at: input.startAt ?? null,
         end_at: input.endAt ?? null,
@@ -59,6 +70,6 @@ export class ScheduleWindowsService {
       if (error) throw error;
     }
 
-    return this.findByMonth(input.monthKey);
+    return this.findByMonth(input.monthKey, projectId);
   }
 }

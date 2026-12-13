@@ -8,7 +8,7 @@
 
     <div class="action-bar">
       <van-button size="small" type="primary" icon="down" @click="exportExcel">导出 Excel</van-button>
-      <van-button v-if="isAdmin" size="small" type="warning" icon="replay" @click="openInitPicker">初始化</van-button>
+      <van-button v-if="canManage" size="small" type="warning" icon="replay" @click="openInitPicker">初始化</van-button>
     </div>
 
     <div class="table-wrapper">
@@ -42,9 +42,9 @@
               v-for="user in userList"
               :key="user.id"
               class="shift-cell"
-              :class="{ clickable: isAdmin }"
+              :class="{ clickable: canManage }"
               :style="cellStyle(matrix[day.date][user.id])"
-              @click="isAdmin && onCellClick(day, user)"
+              @click="canManage && onCellClick(day, user)"
             >
               {{ cellText(matrix[day.date][user.id]) }}
             </td>
@@ -146,7 +146,7 @@ const month = ref(now.getMonth() + 1)
 const grouped = ref<Record<string, any[]>>({})
 const users = ref<any[]>([])
 
-const isAdmin = computed(() => userStore.isAdmin)
+const canManage = computed(() => userStore.canManage)
 const showPicker = ref(false)
 const pickerDay = ref<DayInfo | null>(null)
 const pickerUser = ref<any>(null)
@@ -413,9 +413,10 @@ const exportExcel = async () => {
 
 const initDefaultMonth = async () => {
   const defaultMonth = await getDefaultScheduleMonth()
-  if (defaultMonth) {
+  if (defaultMonth && (defaultMonth.year !== year.value || defaultMonth.month !== month.value)) {
     year.value = defaultMonth.year
     month.value = defaultMonth.month
+    // watch 会触发 loadData
   } else {
     await loadData()
   }

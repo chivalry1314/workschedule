@@ -8,6 +8,8 @@ export interface CreateUserForm {
   phone?: string
   remark?: string
   isAdmin?: boolean
+  isProjectAdmin?: boolean
+  projectId?: number | null
   status?: number
   inactiveDate?: string | null
 }
@@ -18,6 +20,8 @@ export interface UpdateUserForm {
   phone?: string
   remark?: string
   isAdmin?: boolean
+  isProjectAdmin?: boolean
+  projectId?: number | null
   status?: number
   inactiveDate?: string | null
 }

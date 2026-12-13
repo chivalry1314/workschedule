@@ -29,6 +29,8 @@
 | 005 | `005_add_template_type_to_schedule_templates_sqlite.sql` | 同上，SQLite 版本 |
 | 006 | `006_add_schedule_template_target_users.sql` | 新增 `schedule_template_target_users` 表，支持随机模板适用用户组（PostgreSQL / CloudBase） |
 | 006 | `006_add_schedule_template_target_users_sqlite.sql` | 同上，SQLite 版本 |
+| 007 | `007_add_project_isolation.sql` | 增加 `projects` 表及各表 `project_id`，将单项目数据迁移到项目隔离结构（PostgreSQL / CloudBase） |
+| 007 | `007_add_project_isolation_sqlite.sql` | 同上，SQLite 版本 |
 
 ## 注意事项
 

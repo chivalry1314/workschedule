@@ -16,6 +16,7 @@ export class UsersService {
   private mapUser(row: any) {
     return {
       id: row.id,
+      projectId: row.project_id,
       username: row.username,
       passwordHash: row.password_hash,
       realName: row.real_name,
@@ -23,11 +24,29 @@ export class UsersService {
       phone: row.phone,
       remark: row.remark,
       isAdmin: row.is_admin,
+      isProjectAdmin: row.is_project_admin,
       status: row.status,
       inactiveDate: row.inactive_date,
       firstLogin: row.first_login,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+    };
+  }
+
+  private async loadProject(projectId: number | null | undefined) {
+    if (projectId === null || projectId === undefined) return null;
+    const { data, error } = await this.cloudbase
+      .from('projects')
+      .select('id,name,code')
+      .eq('id', Number(projectId))
+      .limit(1);
+    if (error) throw error;
+    const row = (data as any[])?.[0];
+    if (!row) return null;
+    return {
+      id: Number(row.id),
+      name: row.name,
+      code: row.code,
     };
   }
 
@@ -89,6 +108,7 @@ export class UsersService {
 
     const passwordHash = await bcrypt.hash(dto.initialPassword, 10);
     const insert: any = {
+      project_id: dto.projectId ?? null,
       username: dto.username,
       password_hash: passwordHash,
       real_name: dto.realName,
@@ -96,6 +116,7 @@ export class UsersService {
       phone: dto.phone ?? null,
       remark: dto.remark ?? null,
       is_admin: dto.isAdmin ?? false,
+      is_project_admin: dto.isProjectAdmin ?? false,
       status: dto.status ?? 1,
       inactive_date: dto.inactiveDate ?? null,
       first_login: true,
@@ -105,11 +126,12 @@ export class UsersService {
       .from('users')
       .insert(insert)
       .select(
-        'id,username,password_hash,real_name,role_id,phone,remark,is_admin,status,inactive_date,first_login,created_at,updated_at',
+        'id,project_id,username,password_hash,real_name,role_id,phone,remark,is_admin,is_project_admin,status,inactive_date,first_login,created_at,updated_at',
       );
     if (error) throw error;
 
-    return this.mapUser((data as any[])[0]);
+    const user = this.mapUser((data as any[])[0]);
+    return { ...user, project: await this.loadProject(user.projectId) };
   }
 
   async findAll(query: {
@@ -117,6 +139,7 @@ export class UsersService {
     pageSize?: number;
     keyword?: string;
     roleId?: bigint;
+    projectId?: bigint | null;
   }) {
     const page = query.page || 1;
     const pageSize = query.pageSize || 20;
@@ -129,8 +152,13 @@ export class UsersService {
     let builder: any = this.cloudbase
       .from('users')
       .select(
-        'id,username,password_hash,real_name,role_id,phone,remark,is_admin,status,inactive_date,first_login,created_at,updated_at',
+        'id,project_id,username,password_hash,real_name,role_id,phone,remark,is_admin,is_project_admin,status,inactive_date,first_login,created_at,updated_at',
       );
+
+    if (query.projectId !== undefined) {
+      countBuilder = countBuilder.eq('project_id', Number(query.projectId));
+      builder = builder.eq('project_id', Number(query.projectId));
+    }
 
     if (query.keyword) {
       const orFilter = `username.ilike.%${query.keyword}%,real_name.ilike.%${query.keyword}%`;
@@ -164,35 +192,53 @@ export class UsersService {
       roleMap = new Map((roleRows as any[])?.map((r) => [Number(r.id), r]) ?? []);
     }
 
+    const projectIds = [...new Set(users.map((u) => u.projectId).filter(Boolean))].map(Number);
+    let projectMap = new Map();
+    if (projectIds.length > 0) {
+      const { data: projectRows, error: projectError } = await this.cloudbase
+        .from('projects')
+        .select('id,name,code')
+        .in('id', projectIds);
+      if (projectError) throw projectError;
+      projectMap = new Map((projectRows as any[])?.map((r) => [Number(r.id), r]) ?? []);
+    }
+
     return {
       list: users.map((u) => ({
         ...u,
         role: u.roleId ? roleMap.get(Number(u.roleId)) || null : null,
+        project: u.projectId ? projectMap.get(Number(u.projectId)) || null : null,
       })),
       total: count ?? 0,
     };
   }
 
-  async findOne(id: bigint) {
-    const { data, error } = await this.cloudbase
+  async findOne(id: bigint, projectId?: bigint | null) {
+    let builder: any = this.cloudbase
       .from('users')
       .select(
-        'id,username,password_hash,real_name,role_id,phone,remark,is_admin,status,inactive_date,first_login,created_at,updated_at',
+        'id,project_id,username,password_hash,real_name,role_id,phone,remark,is_admin,is_project_admin,status,inactive_date,first_login,created_at,updated_at',
       )
-      .eq('id', Number(id))
-      .limit(1);
+      .eq('id', Number(id));
+
+    if (projectId !== undefined) {
+      builder = builder.eq('project_id', Number(projectId));
+    }
+
+    const { data, error } = await builder.limit(1);
     if (error) throw error;
     if (!data || data.length === 0) {
       throw new NotFoundException('用户不存在');
     }
-    return this.mapUser((data as any[])[0]);
+    const user = this.mapUser((data as any[])[0]);
+    return { ...user, project: await this.loadProject(user.projectId) };
   }
 
   async findByUsername(username: string) {
     const { data, error } = await this.cloudbase
       .from('users')
       .select(
-        'id,username,password_hash,real_name,role_id,phone,remark,is_admin,status,inactive_date,first_login,created_at,updated_at',
+        'id,project_id,username,password_hash,real_name,role_id,phone,remark,is_admin,is_project_admin,status,inactive_date,first_login,created_at,updated_at',
       )
       .eq('username', username)
       .eq('status', 1)
@@ -202,14 +248,14 @@ export class UsersService {
 
     const row = this.mapUser((data as any[])[0]);
     const role = await this.roleWithShiftTypes(row.roleId);
-    return { ...row, role };
+    return { ...row, role, project: await this.loadProject(row.projectId) };
   }
 
   async findById(id: bigint) {
     const { data, error } = await this.cloudbase
       .from('users')
       .select(
-        'id,username,password_hash,real_name,role_id,phone,remark,is_admin,status,inactive_date,first_login,created_at,updated_at',
+        'id,project_id,username,password_hash,real_name,role_id,phone,remark,is_admin,is_project_admin,status,inactive_date,first_login,created_at,updated_at',
       )
       .eq('id', Number(id))
       .limit(1);
@@ -218,7 +264,7 @@ export class UsersService {
 
     const row = this.mapUser((data as any[])[0]);
     const role = await this.roleWithShiftTypes(row.roleId);
-    return { ...row, role };
+    return { ...row, role, project: await this.loadProject(row.projectId) };
   }
 
   async update(id: bigint, dto: UpdateUserDto) {
@@ -230,6 +276,8 @@ export class UsersService {
     if (dto.phone !== undefined) update.phone = dto.phone ?? null;
     if (dto.remark !== undefined) update.remark = dto.remark ?? null;
     if (dto.isAdmin !== undefined) update.is_admin = dto.isAdmin;
+    if (dto.isProjectAdmin !== undefined) update.is_project_admin = dto.isProjectAdmin;
+    if (dto.projectId !== undefined) update.project_id = dto.projectId ?? null;
     if (dto.status !== undefined) update.status = dto.status;
     if (dto.inactiveDate !== undefined) update.inactive_date = dto.inactiveDate ?? null;
 
@@ -246,27 +294,32 @@ export class UsersService {
     return this.findOne(id);
   }
 
-  async remove(id: bigint) {
+  async remove(id: bigint, projectId?: bigint | null) {
     const numericId = Number(id);
 
     // 禁止删除系统内置 admin 账号
-    const user = await this.findOne(id);
+    const user = await this.findOne(id, projectId);
     if (user.username === 'admin') {
       throw new BadRequestException('系统管理员账号不允许删除');
     }
 
     // 级联删除该用户的排班记录
-    const { error: scDelErr } = await this.cloudbase
-      .from('schedules')
-      .delete()
-      .eq('user_id', numericId);
+    let scheduleDelete = this.cloudbase.from('schedules').delete().eq('user_id', numericId);
+    if (projectId !== undefined) {
+      scheduleDelete = scheduleDelete.eq('project_id', Number(projectId));
+    }
+    const { error: scDelErr } = await scheduleDelete;
     if (scDelErr) throw scDelErr;
 
     // 级联删除该用户相关的换班记录
-    const { error: swDelErr } = await this.cloudbase
+    let swapDelete = this.cloudbase
       .from('shift_swaps')
       .delete()
       .or(`applicant_id.eq.${numericId},target_user_id.eq.${numericId}`);
+    if (projectId !== undefined) {
+      swapDelete = swapDelete.eq('project_id', Number(projectId));
+    }
+    const { error: swDelErr } = await swapDelete;
     if (swDelErr) throw swDelErr;
 
     const { error } = await this.cloudbase.from('users').delete().eq('id', numericId);
@@ -274,8 +327,8 @@ export class UsersService {
     return { message: '删除成功' };
   }
 
-  async resetPassword(id: bigint, newPassword?: string) {
-    await this.findOne(id);
+  async resetPassword(id: bigint, newPassword?: string, projectId?: bigint | null) {
+    await this.findOne(id, projectId);
 
     const plain =
       newPassword && newPassword.length > 0
@@ -325,11 +378,13 @@ export class UsersService {
 
     const passwordHash = await bcrypt.hash('Admin1234', 10);
     const { error } = await this.cloudbase.from('users').insert({
+      project_id: null,
       username: 'admin',
       password_hash: passwordHash,
       real_name: '系统管理员',
       role_id: adminRoleId,
       is_admin: true,
+      is_project_admin: false,
       first_login: true,
     });
     if (error) throw error;

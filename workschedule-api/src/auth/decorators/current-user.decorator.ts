@@ -1,9 +1,10 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
+import type { JwtUserPayload } from '../jwt.strategy.js';
 
 export const CurrentUser = createParamDecorator(
-  (data: keyof { sub: bigint; username: string; isAdmin: boolean; roleId: bigint } | undefined, ctx: ExecutionContext) => {
+  (data: keyof JwtUserPayload | undefined, ctx: ExecutionContext) => {
     const request = ctx.switchToHttp().getRequest();
-    const user = request.user;
+    const user = request.user as JwtUserPayload | undefined;
     return data ? user?.[data] : user;
   },
 );

@@ -1,6 +1,6 @@
 <template>
   <div class="swaps">
-    <template v-if="!userStore.isAdmin">
+    <template v-if="!userStore.canManage">
       <van-tabs v-model:active="activeTab">
       <van-tab title="我发起的">
         <div class="list">
@@ -95,7 +95,7 @@
       </van-tab>
     </van-tabs>
 
-    <div v-if="!userStore.isAdmin" class="fab-wrap">
+    <div v-if="!userStore.canManage" class="fab-wrap">
       <van-button round type="primary" icon="plus" @click="openCreate">发起换班</van-button>
     </div>
 
@@ -391,7 +391,7 @@ const targetDayStyle = (day: any) => {
 }
 
 const loadData = async () => {
-  if (userStore.isAdmin) {
+  if (userStore.canManage) {
     const res = await getAllSwaps()
     allSwaps.value = res.all || []
   }

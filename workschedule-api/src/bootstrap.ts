@@ -1,4 +1,5 @@
 import type { Express } from 'express';
+import express, { json } from 'express';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { ExpressAdapter } from '@nestjs/platform-express';
@@ -18,6 +19,10 @@ export async function createNestApp(existingApp?: Express, prefix = 'api/v1') {
   });
 
   app.setGlobalPrefix(prefix);
+
+  // 显式使用 body-parser 并强制 UTF-8，避免部分客户端/Windows 环境下编码识别错误
+  app.use(json({ limit: '10mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
   app.useGlobalPipes(
     new ValidationPipe({

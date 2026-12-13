@@ -15,6 +15,7 @@ export class RolesService {
   private mapRole(row: any) {
     return {
       id: row.id,
+      projectId: row.project_id,
       name: row.name,
       remark: row.remark,
       createdAt: row.created_at,
@@ -65,11 +66,21 @@ export class RolesService {
     };
   }
 
-  async create(dto: CreateRoleDto) {
-    const { count, error: countError } = await this.cloudbase
+  private applyProjectFilter(builder: any, projectId?: bigint | null) {
+    if (projectId !== undefined) {
+      return builder.eq('project_id', Number(projectId));
+    }
+    return builder;
+  }
+
+  async create(dto: CreateRoleDto, projectId?: bigint | null) {
+    let countBuilder: any = this.cloudbase
       .from('roles')
       .select('*', { count: 'exact', head: true })
       .eq('name', dto.name);
+    countBuilder = this.applyProjectFilter(countBuilder, projectId);
+
+    const { count, error: countError } = await countBuilder;
     if (countError) throw countError;
     if ((count ?? 0) > 0) {
       throw new ConflictException('角色名称已存在');
@@ -77,8 +88,12 @@ export class RolesService {
 
     const { data, error } = await this.cloudbase
       .from('roles')
-      .insert({ name: dto.name, remark: dto.remark ?? null })
-      .select('id,name,remark,created_at,updated_at');
+      .insert({
+        project_id: projectId ?? null,
+        name: dto.name,
+        remark: dto.remark ?? null,
+      })
+      .select('id,project_id,name,remark,created_at,updated_at');
     if (error) throw error;
 
     const role = (data as any[])[0];
@@ -98,11 +113,14 @@ export class RolesService {
     return this.buildRoleOutput(role);
   }
 
-  async findAll() {
-    const { data: rows, error } = await this.cloudbase
+  async findAll(projectId?: bigint | null) {
+    let builder: any = this.cloudbase
       .from('roles')
-      .select('id,name,remark,created_at,updated_at')
+      .select('id,project_id,name,remark,created_at,updated_at')
       .order('created_at', { ascending: false });
+    builder = this.applyProjectFilter(builder, projectId);
+
+    const { data: rows, error } = await builder;
     if (error) throw error;
 
     return Promise.all(
@@ -110,13 +128,15 @@ export class RolesService {
     );
   }
 
-  async findOne(id: bigint) {
+  async findOne(id: bigint, projectId?: bigint | null) {
     const roleId = Number(id);
-    const { data: rows, error } = await this.cloudbase
+    let builder: any = this.cloudbase
       .from('roles')
-      .select('id,name,remark,created_at,updated_at')
-      .eq('id', roleId)
-      .limit(1);
+      .select('id,project_id,name,remark,created_at,updated_at')
+      .eq('id', roleId);
+    builder = this.applyProjectFilter(builder, projectId);
+
+    const { data: rows, error } = await builder.limit(1);
     if (error) throw error;
     if (!rows || rows.length === 0) {
       throw new NotFoundException('角色不存在');
@@ -125,9 +145,9 @@ export class RolesService {
     return this.buildRoleOutput((rows as any[])[0]);
   }
 
-  async update(id: bigint, dto: UpdateRoleDto) {
+  async update(id: bigint, dto: UpdateRoleDto, projectId?: bigint | null) {
     const roleId = Number(id);
-    await this.findOne(id);
+    await this.findOne(id, projectId);
 
     const update: any = {};
     if (dto.name !== undefined) update.name = dto.name;
@@ -162,12 +182,12 @@ export class RolesService {
       }
     }
 
-    return this.findOne(id);
+    return this.findOne(id, projectId);
   }
 
-  async remove(id: bigint) {
+  async remove(id: bigint, projectId?: bigint | null) {
     const roleId = Number(id);
-    const role = await this.findOne(id);
+    const role = await this.findOne(id, projectId);
     if (role.name === '管理员') {
       throw new BadRequestException('管理员角色不允许删除');
     }

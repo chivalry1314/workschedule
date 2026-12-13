@@ -10,22 +10,41 @@
           v-for="user in list"
           :key="user.id"
           :title="user.realName"
-          :label="user.username"
+          :label="`${user.username}${user.project ? ' · ' + user.project.name : ''}`"
           :value="user.role?.name"
           @click="edit(user)"
         />
       </van-cell-group>
     </van-list>
 
-    <van-popup v-model:show="showCreate" position="bottom" round :style="{ height: '80%' }">
+    <van-popup v-model:show="showCreate" position="bottom" round :style="{ height: '85%' }">
       <div class="form-wrap">
         <h3>{{ editing ? '编辑人员' : '添加人员' }}</h3>
         <van-field v-model="form.username" label="用户名" placeholder="请输入用户名" :disabled="editing" />
         <van-field v-model="form.realName" label="姓名" placeholder="请输入姓名" />
-        <van-field v-model="form.initialPassword" type="password" label="初始密码" placeholder="至少8位含字母数字" />
+        <van-field
+          v-if="!editing"
+          v-model="form.initialPassword"
+          type="password"
+          label="初始密码"
+          placeholder="至少8位含字母数字"
+        />
         <van-field label="角色" is-link readonly :model-value="roleName" @click="showRolePicker = true" />
+        <van-field
+          v-if="userStore.isAdmin"
+          label="项目"
+          is-link
+          readonly
+          :model-value="projectName"
+          @click="showProjectPicker = true"
+        />
         <van-field v-model="form.phone" label="手机号" placeholder="可选" />
         <van-field v-model="form.remark" label="备注" placeholder="可选" />
+        <van-field v-if="userStore.isAdmin" name="isProjectAdmin" label="项目管理员">
+          <template #input>
+            <van-switch v-model="form.isProjectAdmin" :active-value="1" :inactive-value="0" />
+          </template>
+        </van-field>
         <van-field name="status" label="是否有效">
           <template #input>
             <van-switch v-model="form.status" :active-value="1" :inactive-value="0" />
@@ -56,6 +75,15 @@
       />
     </van-popup>
 
+    <van-popup v-model:show="showProjectPicker" position="bottom" round>
+      <van-picker
+        :columns="projectColumns"
+        :default-index="projectIndex"
+        @confirm="onProjectSelect"
+        @cancel="showProjectPicker = false"
+      />
+    </van-popup>
+
     <van-popup v-model:show="showDatePicker" position="bottom" round>
       <van-date-picker
         v-model="datePickerValue"
@@ -81,14 +109,19 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { showToast, showConfirmDialog } from 'vant'
+import { useUserStore } from '@/stores/user'
 import { getUsers, createUser, updateUser, deleteUser, resetPassword } from '@/api/user'
 import { getRoles } from '@/api/role'
+import { getProjects } from '@/api/project'
 import { withLoading } from '@/utils/loading'
 
+const userStore = useUserStore()
 const list = ref<any[]>([])
 const roles = ref<any[]>([])
+const projects = ref<any[]>([])
 const showCreate = ref(false)
 const showRolePicker = ref(false)
+const showProjectPicker = ref(false)
 const showResetPwd = ref(false)
 const editing = ref(false)
 const currentUser = ref<any>(null)
@@ -99,8 +132,10 @@ const form = reactive({
   realName: '',
   initialPassword: '',
   roleId: 0,
+  projectId: null as number | null,
   phone: '',
   remark: '',
+  isProjectAdmin: 0,
   status: 1,
   inactiveDate: '',
 })
@@ -121,12 +156,25 @@ const roleName = computed(() => {
   return role?.name || '请选择'
 })
 
+const projectColumns = computed(() => {
+  return projects.value.map((p: any) => ({ text: p.name, value: Number(p.id) }))
+})
+
+const projectName = computed(() => {
+  const project = projects.value.find((p: any) => Number(p.id) === form.projectId)
+  return project?.name || (userStore.isAdmin ? '请选择' : userStore.currentProject?.name || '默认')
+})
+
 const inactiveDateText = computed(() => {
   return form.inactiveDate || '请选择'
 })
 
 const roleIndex = computed(() => {
   return roleColumns.value.findIndex((c: any) => c.value === form.roleId)
+})
+
+const projectIndex = computed(() => {
+  return projectColumns.value.findIndex((c: any) => c.value === form.projectId)
 })
 
 const loadUsers = async () => {
@@ -138,14 +186,22 @@ const loadRoles = async () => {
   roles.value = await getRoles()
 }
 
+const loadProjects = async () => {
+  if (userStore.isAdmin) {
+    projects.value = await getProjects()
+  }
+}
+
 const resetForm = () => {
   form.id = 0
   form.username = ''
   form.realName = ''
   form.initialPassword = ''
   form.roleId = 0
+  form.projectId = userStore.isAdmin ? null : (userStore.userInfo?.projectId || null)
   form.phone = ''
   form.remark = ''
+  form.isProjectAdmin = 0
   form.status = 1
   form.inactiveDate = ''
   datePickerValue.value = []
@@ -166,8 +222,10 @@ const edit = (user: any) => {
   form.realName = user.realName
   form.initialPassword = ''
   form.roleId = Number(user.roleId)
+  form.projectId = user.projectId || null
   form.phone = user.phone || ''
   form.remark = user.remark || ''
+  form.isProjectAdmin = user.isProjectAdmin ? 1 : 0
   form.status = user.status ?? 1
   form.inactiveDate = user.inactiveDate || ''
   datePickerValue.value = form.inactiveDate ? form.inactiveDate.split('-') : []
@@ -179,13 +237,18 @@ const onRoleSelect = ({ selectedOptions }: any) => {
   showRolePicker.value = false
 }
 
+const onProjectSelect = ({ selectedOptions }: any) => {
+  form.projectId = selectedOptions[0].value
+  showProjectPicker.value = false
+}
+
 const onDateConfirm = ({ selectedValues }: any) => {
   form.inactiveDate = selectedValues.join('-')
   showDatePicker.value = false
 }
 
 const onSubmit = async () => {
-  const payload = {
+  const payload: any = {
     realName: form.realName,
     roleId: form.roleId,
     phone: form.phone,
@@ -193,6 +256,12 @@ const onSubmit = async () => {
     status: form.status,
     inactiveDate: form.inactiveDate || null,
   }
+
+  if (userStore.isAdmin) {
+    payload.isProjectAdmin = form.isProjectAdmin === 1
+    payload.projectId = form.projectId
+  }
+
   if (editing.value) {
     await withLoading(() => updateUser(form.id, payload))
   } else {
@@ -202,8 +271,10 @@ const onSubmit = async () => {
         realName: form.realName,
         initialPassword: form.initialPassword,
         roleId: form.roleId,
+        projectId: userStore.isAdmin ? form.projectId : (userStore.userInfo?.projectId || null),
         phone: form.phone,
         remark: form.remark,
+        isProjectAdmin: userStore.isAdmin ? (form.isProjectAdmin === 1) : false,
         status: form.status,
         inactiveDate: form.inactiveDate || null,
       }),
@@ -244,6 +315,7 @@ const onResetPassword = async () => {
 onMounted(() => {
   loadUsers()
   loadRoles()
+  loadProjects()
 })
 </script>
 

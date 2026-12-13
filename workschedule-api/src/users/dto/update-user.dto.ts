@@ -27,6 +27,14 @@ export class UpdateUserDto {
   @IsOptional()
   isAdmin?: boolean;
 
+  @IsBoolean()
+  @IsOptional()
+  isProjectAdmin?: boolean;
+
+  @IsInt()
+  @IsOptional()
+  projectId?: number | null;
+
   @IsInt()
   @IsOptional()
   status?: number;

@@ -4,7 +4,7 @@
       <div class="range-info">
         统计范围：{{ startMonth }} 至 {{ endMonth }}
       </div>
-      <div v-if="userStore.isAdmin" class="header-actions">
+      <div v-if="userStore.canManage" class="header-actions">
         <van-button size="small" type="primary" @click="openStartPicker">设置起始月份</van-button>
         <van-button size="small" type="primary" @click="openEndPicker">设置结束月份</van-button>
       </div>

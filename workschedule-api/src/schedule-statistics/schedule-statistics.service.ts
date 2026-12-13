@@ -22,33 +22,57 @@ export class ScheduleStatisticsService {
     return `${year}-${String(month).padStart(2, '0')}`;
   }
 
-  private async getSetting(key: string, defaultValue: string) {
-    const { data, error } = await this.cloudbase
+  private applyProjectFilter(builder: any, projectId?: bigint | null) {
+    if (projectId !== undefined) {
+      return builder.eq('project_id', Number(projectId));
+    }
+    return builder;
+  }
+
+  private async getSetting(key: string, defaultValue: string, projectId?: bigint) {
+    let builder: any = this.cloudbase
       .from('settings')
       .select('setting_value')
-      .eq('setting_key', key)
-      .limit(1);
+      .eq('setting_key', key);
+    if (projectId !== undefined) {
+      builder = builder.eq('project_id', Number(projectId));
+    } else {
+      builder = builder.eq('project_id', null);
+    }
+    const { data, error } = await builder.limit(1);
     if (error) throw error;
     const value = (data?.[0] as any)?.setting_value;
     return value || defaultValue;
   }
 
-  private async setSetting(key: string, value: string) {
-    const { data, error } = await this.cloudbase
+  private async setSetting(key: string, value: string, projectId?: bigint) {
+    let builder: any = this.cloudbase
       .from('settings')
       .select('id')
-      .eq('setting_key', key)
-      .limit(1);
+      .eq('setting_key', key);
+    if (projectId !== undefined) {
+      builder = builder.eq('project_id', Number(projectId));
+    } else {
+      builder = builder.eq('project_id', null);
+    }
+    const { data, error } = await builder.limit(1);
     if (error) throw error;
 
     if (data && data.length > 0) {
-      const { error: updateError } = await this.cloudbase
+      let updateBuilder: any = this.cloudbase
         .from('settings')
         .update({ setting_value: value })
         .eq('setting_key', key);
+      if (projectId !== undefined) {
+        updateBuilder = updateBuilder.eq('project_id', Number(projectId));
+      } else {
+        updateBuilder = updateBuilder.eq('project_id', null);
+      }
+      const { error: updateError } = await updateBuilder;
       if (updateError) throw updateError;
     } else {
       const { error: insertError } = await this.cloudbase.from('settings').insert({
+        project_id: projectId !== undefined ? Number(projectId) : null,
         setting_key: key,
         setting_value: value,
       });
@@ -56,41 +80,47 @@ export class ScheduleStatisticsService {
     }
   }
 
-  async getStartMonth() {
-    return this.getSetting(START_MONTH_KEY, this.getDefaultStartMonth());
+  async getStartMonth(projectId?: bigint) {
+    return this.getSetting(START_MONTH_KEY, this.getDefaultStartMonth(), projectId);
   }
 
-  async setStartMonth(monthKey: string) {
-    await this.setSetting(START_MONTH_KEY, monthKey);
+  async setStartMonth(monthKey: string, projectId?: bigint) {
+    await this.setSetting(START_MONTH_KEY, monthKey, projectId);
     return { startMonth: monthKey };
   }
 
-  async getEndMonth() {
-    return this.getSetting(END_MONTH_KEY, this.getDefaultEndMonth());
+  async getEndMonth(projectId?: bigint) {
+    return this.getSetting(END_MONTH_KEY, this.getDefaultEndMonth(), projectId);
   }
 
-  async setEndMonth(monthKey: string) {
-    await this.setSetting(END_MONTH_KEY, monthKey);
+  async setEndMonth(monthKey: string, projectId?: bigint) {
+    await this.setSetting(END_MONTH_KEY, monthKey, projectId);
     return { endMonth: monthKey };
   }
 
-  async getStatistics(query?: { startMonth?: string; endMonth?: string }) {
-    const startMonth = query?.startMonth || (await this.getStartMonth());
-    const endMonth = query?.endMonth || (await this.getEndMonth());
+  async getStatistics(projectId?: bigint | null, query?: { startMonth?: string; endMonth?: string }) {
+    const startMonth = query?.startMonth || (await this.getStartMonth(projectId ?? undefined));
+    const endMonth = query?.endMonth || (await this.getEndMonth(projectId ?? undefined));
 
-    const { data: userRows, error: userError } = await this.cloudbase
+    let userBuilder: any = this.cloudbase
       .from('users')
       .select('id,real_name,username')
       .eq('status', 1)
       .eq('is_admin', false)
       .order('id', { ascending: true });
+    userBuilder = this.applyProjectFilter(userBuilder, projectId);
+
+    const { data: userRows, error: userError } = await userBuilder;
     if (userError) throw userError;
 
-    const { data: shiftTypeRows, error: stError } = await this.cloudbase
+    let stBuilder: any = this.cloudbase
       .from('shift_types')
       .select('id,name,code,color')
       .eq('status', 1)
       .order('id', { ascending: true });
+    stBuilder = this.applyProjectFilter(stBuilder, projectId);
+
+    const { data: shiftTypeRows, error: stError } = await stBuilder;
     if (stError) throw stError;
 
     const users = ((userRows as any[]) ?? []).map((u) => ({
@@ -107,10 +137,13 @@ export class ScheduleStatisticsService {
 
     let matrix: any[] = [];
     if (users.length > 0 && shiftTypes.length > 0) {
-      const { data: scheduleRows, error: scheduleError } = await this.cloudbase
+      let scheduleBuilder: any = this.cloudbase
         .from('schedules')
         .select('user_id,shift_type_id,month_key')
         .in('user_id', users.map((u) => u.id));
+      scheduleBuilder = this.applyProjectFilter(scheduleBuilder, projectId);
+
+      const { data: scheduleRows, error: scheduleError } = await scheduleBuilder;
       if (scheduleError) throw scheduleError;
 
       const countMap = new Map<number, Map<number, number>>();
